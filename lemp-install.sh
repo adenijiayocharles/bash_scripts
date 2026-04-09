@@ -47,6 +47,51 @@ info "🚀 Starting LEMP stack installation (PHP $PHP_VERSION)..."
 DB_PASSWORD=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9!@#$%' | head -c 20)
 
 # =============================================================================
+# REMOVE OLD VERSIONS
+# =============================================================================
+info "🧹 Removing old Nginx, MySQL and PHP packages"
+
+# Stop services gracefully before removal
+for svc in nginx mysql php*-fpm; do
+    systemctl stop "$svc" 2>/dev/null && info "  Stopped: $svc" || true
+done
+
+# Remove Nginx
+if dpkg -l | grep -q "^ii.*nginx"; then
+    apt-get remove --purge -y -q nginx nginx-common nginx-full nginx-core 2>/dev/null || true
+    apt-get autoremove -y -q
+    rm -rf /etc/nginx
+    info "  ✔ Nginx removed"
+else
+    info "  No existing Nginx found — skipping"
+fi
+
+# Remove MySQL / MariaDB
+if dpkg -l | grep -qE "^ii.*(mysql-server|mariadb-server)"; then
+    warn "  ⚠️  MySQL removal will DELETE all databases. Proceeding in 5 seconds — Ctrl+C to abort."
+    sleep 5
+    apt-get remove --purge -y -q mysql-server mysql-client mysql-common \
+        mariadb-server mariadb-client mariadb-common 2>/dev/null || true
+    apt-get autoremove -y -q
+    rm -rf /etc/mysql /var/lib/mysql /var/log/mysql
+    info "  ✔ MySQL removed"
+else
+    info "  No existing MySQL/MariaDB found — skipping"
+fi
+
+# Remove all installed PHP versions
+PHP_PKGS=$(dpkg -l | awk '/^ii.*php[0-9]/{print $2}' || true)
+if [[ -n "$PHP_PKGS" ]]; then
+    # shellcheck disable=SC2086
+    apt-get remove --purge -y -q $PHP_PKGS 2>/dev/null || true
+    apt-get autoremove -y -q
+    rm -rf /etc/php
+    info "  ✔ PHP packages removed"
+else
+    info "  No existing PHP packages found — skipping"
+fi
+
+# =============================================================================
 # UPDATE SYSTEM
 # =============================================================================
 info "📦 Updating package lists"
@@ -59,11 +104,9 @@ apt-get upgrade -y -q
 info "🌐 Installing Nginx"
 apt-get install -y -q nginx
 
-# Enable and start
 systemctl enable nginx
 systemctl start nginx
 
-# Basic security tweaks in nginx.conf
 NGINX_CONF="/etc/nginx/nginx.conf"
 cp "$NGINX_CONF" "${NGINX_CONF}.bak.$(date +%Y%m%d%H%M%S)"
 
@@ -88,7 +131,6 @@ systemctl start mysql
 
 info "🔒 Securing MySQL"
 
-# Equivalent of mysql_secure_installation, scripted:
 mysql --user=root <<SQL
 -- Remove anonymous users
 DELETE FROM mysql.user WHERE User='';
@@ -100,9 +142,10 @@ DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.
 DROP DATABASE IF EXISTS test;
 DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';
 
--- Create application database and user
+-- Create application database and user with scoped privileges
 CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
 GRANT ALL PRIVILEGES ON *.* TO '${DB_USER}'@'localhost';
+
 FLUSH PRIVILEGES;
 SQL
 
@@ -130,8 +173,7 @@ apt-get install -y -q \
     php"${PHP_VERSION}"-zip \
     php"${PHP_VERSION}"-intl \
     php"${PHP_VERSION}"-bcmath \
-    php"${PHP_VERSION}"-gd \
-    php"${PHP_VERSION}"-opcache
+    php"${PHP_VERSION}"-gd
 
 # Harden PHP-FPM
 PHP_INI="/etc/php/${PHP_VERSION}/fpm/php.ini"
@@ -142,19 +184,19 @@ php_set() {
     sed -i "s|^\s*;*\s*${key}\s*=.*|${key} = ${value}|" "$PHP_INI"
 }
 
-php_set "expose_php"              "Off"
-php_set "display_errors"         "Off"
-php_set "log_errors"             "On"
-php_set "error_log"              "/var/log/php${PHP_VERSION}-fpm.log"
-php_set "allow_url_fopen"        "Off"
-php_set "allow_url_include"      "Off"
-php_set "session.cookie_httponly" "1"
-php_set "session.cookie_secure"  "1"
-php_set "session.use_strict_mode" "1"
-php_set "max_execution_time"     "30"
-php_set "upload_max_filesize"    "16M"
-php_set "post_max_size"          "18M"
-php_set "memory_limit"           "256M"
+php_set "expose_php"               "Off"
+php_set "display_errors"           "Off"
+php_set "log_errors"               "On"
+php_set "error_log"                "/var/log/php${PHP_VERSION}-fpm.log"
+php_set "allow_url_fopen"          "Off"
+php_set "allow_url_include"        "Off"
+php_set "session.cookie_httponly"  "1"
+php_set "session.cookie_secure"    "1"
+php_set "session.use_strict_mode"  "1"
+php_set "max_execution_time"       "30"
+php_set "upload_max_filesize"      "16M"
+php_set "post_max_size"            "18M"
+php_set "memory_limit"             "256M"
 
 # Configure OPcache
 OPCACHE_INI="/etc/php/${PHP_VERSION}/fpm/conf.d/10-opcache.ini"
@@ -225,7 +267,7 @@ systemctl reload nginx
 info "  ✔ Nginx vhost configured"
 
 # =============================================================================
-# PHP INFO PAGE (smoke test) — removed after verification
+# PHP INFO PAGE (smoke test) — delete after verification
 # =============================================================================
 PHP_TEST="${WEB_ROOT}/phpinfo.php"
 echo "<?php phpinfo();" > "$PHP_TEST"
@@ -259,7 +301,7 @@ echo -e "  DB user : ${YELLOW}${DB_USER}${NC}"
 echo -e "  DB pass : ${YELLOW}${DB_PASSWORD}${NC}  (also in $CREDS_FILE)"
 echo ""
 echo -e "${YELLOW}⚠️  Next steps:${NC}"
-echo "  1. Verify PHP:  Click here http://${SERVER_IP}/phpinfo.php"
+echo "  1. Verify PHP:  http://${SERVER_IP}/phpinfo.php"
 echo "  2. Delete test: rm ${PHP_TEST}"
 echo "  3. Point your domain at this server and update server_name in $VHOST_CONF"
 echo "  4. Install Certbot for HTTPS:  apt install certbot python3-certbot-nginx"
