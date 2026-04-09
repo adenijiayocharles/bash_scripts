@@ -8,9 +8,9 @@ set -euo pipefail
 # --- VARIABLES ---
 PHP_VERSION="8.5"
 DB_USER="appuser"
-# A random password is generated at runtime — see GENERATE PASSWORD section
 DB_PASSWORD=""
 WEB_ROOT="/var/www"
+SERVER_IP=$(hostname -I | awk '{print $1}')
 
 # --- COLOURS ---
 RED='\033[0;31m'
@@ -103,7 +103,6 @@ DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';
 -- Create application database and user
 CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
 GRANT ALL PRIVILEGES ON *.* TO '${DB_USER}'@'localhost';
-
 FLUSH PRIVILEGES;
 SQL
 
@@ -239,7 +238,6 @@ CREDS_FILE="/root/.lemp_credentials"
 cat > "$CREDS_FILE" <<EOF
 # LEMP stack credentials — $(date)
 # Keep this file secure or delete it once noted.
-DB_NAME     = ${DB_NAME}
 DB_USER     = ${DB_USER}
 DB_PASSWORD = ${DB_PASSWORD}
 EOF
@@ -261,7 +259,7 @@ echo -e "  DB user : ${YELLOW}${DB_USER}${NC}"
 echo -e "  DB pass : ${YELLOW}${DB_PASSWORD}${NC}  (also in $CREDS_FILE)"
 echo ""
 echo -e "${YELLOW}⚠️  Next steps:${NC}"
-echo "  1. Verify PHP:  curl http://localhost/phpinfo.php"
+echo "  1. Verify PHP:  Click here http://${SERVER_IP}/phpinfo.php"
 echo "  2. Delete test: rm ${PHP_TEST}"
 echo "  3. Point your domain at this server and update server_name in $VHOST_CONF"
 echo "  4. Install Certbot for HTTPS:  apt install certbot python3-certbot-nginx"
